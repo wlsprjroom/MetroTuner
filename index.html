@@ -73,7 +73,7 @@ button, select, input { font: inherit; color: inherit; }
 button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* Dropdowns: glass button + glass menu; the real <select> stays hidden behind it */
 .glass-select {
-  width: 100%; min-height: 44px; padding: 8px 14px 8px 16px; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  width: 100%; min-height: 44px; padding: 8px 12px 8px 14px; display: flex; align-items: center; justify-content: space-between; gap: 4px;
   border: 1px solid var(--rim); border-radius: 999px; background: var(--glass); box-shadow: var(--raised); cursor: pointer; text-align: left;
   transition: transform .45s cubic-bezier(.3,1.8,.5,1);
 }
@@ -380,7 +380,15 @@ kbd { font-family: "JetBrains Mono", monospace; font-size: 12px; border: 1px sol
               <option value="6">Every 6 beats</option>
             </select>
           </label>
-          <button class="btn" id="anaBtn" type="button" style="align-self:flex-end">Start</button>
+          <label class="field"><span class="label">Sound</span>
+            <select id="anaSoundSel">
+              <option value="tick">Mechanical</option>
+              <option value="click">Click</option>
+              <option value="wood">Woodblock</option>
+              <option value="beep">Beep</option>
+            </select>
+          </label>
+          <button class="btn" id="anaBtn" type="button" style="align-self:flex-end;flex:1 0 100px">Start</button>
         </div>
       </div>
 
@@ -582,14 +590,14 @@ kbd { font-family: "JetBrains Mono", monospace; font-size: 12px; border: 1px sol
     });
   }
 
-  function click(time, level) {
+  function click(time, level, sound = m.sound) {
     // level: 3 accent, 2 beat, 1 subdivision
     const ac = audio();
     const vol = (m.vol / 100) * (level === 3 ? 1 : level === 2 ? 0.7 : 0.38);
     if (vol <= 0) return;
     const g = ac.createGain();
     g.connect(ac.destination);
-    if (m.sound === 'beep') {
+    if (sound === 'beep') {
       const o = ac.createOscillator();
       o.type = 'sine';
       o.frequency.value = level === 3 ? 1760 : level === 2 ? 1320 : 990;
@@ -606,7 +614,7 @@ kbd { font-family: "JetBrains Mono", monospace; font-size: 12px; border: 1px sol
       const src = ac.createBufferSource(); src.buffer = buf;
       const f = ac.createBiquadFilter();
       f.type = 'bandpass';
-      const wood = m.sound === 'wood';
+      const wood = sound === 'wood';
       f.frequency.value = wood ? (level === 3 ? 1100 : level === 2 ? 850 : 650) : (level === 3 ? 4200 : level === 2 ? 3000 : 2200);
       f.Q.value = wood ? 6 : 1.4;
       g.gain.setValueAtTime(vol * (wood ? 3 : 1.6), time);
@@ -765,12 +773,22 @@ kbd { font-family: "JetBrains Mono", monospace; font-size: 12px; border: 1px sol
     t0: 0, phi0: 0, tStart: 0, amp0: SWING, sign: 1, nextK: 0, timer: null,
     settleFrom: 0, settleT: 0,
     drag: null, raf: 0,
-    bell: store.get('bell', 0)
+    bell: store.get('bell', 0),
+    sound: store.get('anaSound', 'tick')   // 'tick' is the mechanical escapement
   };
   bellSel.value = String(a.bell);
+  const anaSoundSel = $('anaSoundSel');
+  if (![...anaSoundSel.options].some(o => o.value === a.sound)) a.sound = 'tick';
+  anaSoundSel.value = a.sound;
+  anaSoundSel.onchange = () => { a.sound = anaSoundSel.value; store.set('anaSound', a.sound); };
   bellSel.onchange = () => { a.bell = +bellSel.value; store.set('bell', a.bell); };
 
-  function tickSound(time, bell) {
+  function beatSound(time, bell) {
+    if (a.sound === 'tick') tickSound(time);
+    else click(time, 2, a.sound);
+    if (bell) bellSound(time);
+  }
+  function tickSound(time) {
     const ac = audio(), vol = m.vol / 100;
     if (vol <= 0) return;
     const len = Math.floor(ac.sampleRate * 0.018);
@@ -786,16 +804,18 @@ kbd { font-family: "JetBrains Mono", monospace; font-size: 12px; border: 1px sol
     og.gain.setValueAtTime(vol * 0.18, time);
     og.gain.exponentialRampToValueAtTime(0.0001, time + 0.04);
     o.connect(og); og.connect(ac.destination); o.start(time); o.stop(time + 0.05);
-    if (bell) {
-      [[2637, 0.22, 1.1], [5274, 0.06, 0.5], [3951, 0.05, 0.7]].forEach(([f, amp, dur]) => {
-        const bo = ac.createOscillator(), bg = ac.createGain();
-        bo.frequency.value = f;
-        bg.gain.setValueAtTime(0.0001, time);
-        bg.gain.exponentialRampToValueAtTime(vol * amp, time + 0.004);
-        bg.gain.exponentialRampToValueAtTime(0.0001, time + dur);
-        bo.connect(bg); bg.connect(ac.destination); bo.start(time); bo.stop(time + dur + 0.05);
-      });
-    }
+  }
+  function bellSound(time) {
+    const ac = audio(), vol = m.vol / 100;
+    if (vol <= 0) return;
+    [[2637, 0.22, 1.1], [5274, 0.06, 0.5], [3951, 0.05, 0.7]].forEach(([f, amp, dur]) => {
+      const bo = ac.createOscillator(), bg = ac.createGain();
+      bo.frequency.value = f;
+      bg.gain.setValueAtTime(0.0001, time);
+      bg.gain.exponentialRampToValueAtTime(vol * amp, time + 0.004);
+      bg.gain.exponentialRampToValueAtTime(0.0001, time + dur);
+      bo.connect(bg); bg.connect(ac.destination); bo.start(time); bo.stop(time + dur + 0.05);
+    });
   }
 
   const phiAt = now => a.phi0 + (now - a.t0) * a.bpm / 60;
@@ -805,7 +825,7 @@ kbd { font-family: "JetBrains Mono", monospace; font-size: 12px; border: 1px sol
     for (;;) {
       const tk = a.t0 + (a.nextK - a.phi0) * 60 / a.bpm;
       if (tk > now + 0.12) break;
-      if (tk >= now - 0.03) tickSound(tk, a.bell > 0 && a.nextK % a.bell === 0);
+      if (tk >= now - 0.03) beatSound(tk, a.bell > 0 && a.nextK % a.bell === 0);
       a.nextK++;
     }
   }
@@ -848,7 +868,7 @@ kbd { font-family: "JetBrains Mono", monospace; font-size: 12px; border: 1px sol
     cancelAnimationFrame(a.raf); a.raf = 0;
     a.mode = 'idle'; a.angle = 0;
     render();
-    tickSound(audio().currentTime, false);
+    if (activeTab === 'analog') tickSound(audio().currentTime);   // the clip's snap
   }
   function settle() {
     haltScheduling();
